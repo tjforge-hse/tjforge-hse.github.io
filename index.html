@@ -461,6 +461,19 @@ tr.pend-row td{background:#fffaf0}
 tr.pend-row td:first-child{box-shadow:inset 4px 0 0 #f5a524}
 .pend-age{display:block;font-size:11px;font-weight:800;color:#b45309}
 .pend-age.late{color:#d92d20}
+/* ===== VIEWER FOTO (POP-UP DALAM SISTEM) ===== */
+#imgViewer{display:none;position:fixed;inset:0;z-index:150;background:rgba(8,18,30,.97);flex-direction:column}
+#imgViewer.open{display:flex}
+#imgViewer .iv-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#fff;font-weight:800;flex:0 0 auto}
+#imgViewer .iv-cap{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+#imgViewer .iv-btn{background:#ffffff22;color:#fff;border:0;border-radius:10px;min-width:42px;height:42px;font-size:20px;font-weight:900;cursor:pointer}
+#imgViewer .iv-stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:6px 10px 16px;-webkit-overflow-scrolling:touch}
+#imgViewer img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;cursor:zoom-in}
+#imgViewer.zoom .iv-stage{align-items:flex-start;justify-content:flex-start}
+#imgViewer.zoom img{max-width:none;max-height:none;cursor:zoom-out}
+#imgViewer .iv-nav{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:64px;font-size:28px}
+#imgViewer .iv-prev{left:8px}#imgViewer .iv-next{right:8px}
+@media(max-width:640px){#imgViewer .iv-nav{width:38px;height:52px;font-size:24px;opacity:.85}}
 </style>
 </head>
 <body>
@@ -2249,7 +2262,7 @@ function renderInventory(){
  let areas=[...new Set(aa.map(a=>a.area).filter(Boolean))].sort(),oldArea=af;
  areaFilter.innerHTML='<option value="">Semua Area</option>'+areas.map(x=>`<option>${x}</option>`).join("");areaFilter.value=oldArea;
  let rows=aa.filter(a=>(!q||[a.id,a.name,a.area,a.location,a.media,plantName(a.plant)].join(" ").toLowerCase().includes(q))&&(!tf||a.type===tf)&&(!af||a.area===af)&&(!sf||(sf==="NORMAL - USE"?(a.status==="NORMAL - USE"||a.status==="Normal"):sf==="NG"?(a.status==="NG"||a.status==="Rusak"):a.status===sf)));
- assetCards.innerHTML=rows.map(a=>`<div class="asset">${a.photo?`<img class="asset-photo" src="${a.photo}" alt="Foto ${a.id}" onclick="window.open(this.src,'_blank')">`:`<div class="asset-photo-placeholder">FOTO BELUM TERSEDIA</div>`}<div style="display:flex;justify-content:space-between;gap:8px"><div><h4>${a.id}</h4><small>${a.type} • ${plantName(a.plant)} • ${a.area||"-"}</small></div>${tag(a.status)}</div><p style="margin:11px 0 4px">${a.name}</p><small>${a.location||"-"} • ${a.media} • ${a.capacity}</small>${a.swapNote?`<div class="swap-note">⇄ ${esc(a.swapNote)}</div>`:""}<div style="font-size:11px;margin-top:6px;color:var(--muted)">Next Due: ${fmtDate(a.due)} • QR otomatis tersedia</div>${schedBadge(a)}<div class="asset-actions"><button class="btn soft small" onclick="showQR('${a.id}')">▣ QR</button>${me&&me.role==="admin"?`<button class="btn soft small" onclick="editAsset('${a.id}')">✎ Edit</button>`+(!isSpareAsset(a)?`<button class="btn soft small" onclick="openSwap('${a.id}')">⇄ Ganti Spare</button>`:""):""}<button class="btn soft small" onclick="go('inspection');openScanModal('${a.id}')">☑ Scan & Inspeksi</button><button class="btn soft small" onclick="viewAssetHistory('${a.id}')">🕘 Riwayat</button></div></div>`).join("")||'<div class="muted">Tidak ada asset sesuai filter.</div>'
+ assetCards.innerHTML=rows.map(a=>`<div class="asset">${a.photo?`<img class="asset-photo" src="${a.photo}" alt="Foto ${a.id}" onclick="viewImg(this)">`:`<div class="asset-photo-placeholder">FOTO BELUM TERSEDIA</div>`}<div style="display:flex;justify-content:space-between;gap:8px"><div><h4>${a.id}</h4><small>${a.type} • ${plantName(a.plant)} • ${a.area||"-"}</small></div>${tag(a.status)}</div><p style="margin:11px 0 4px">${a.name}</p><small>${a.location||"-"} • ${a.media} • ${a.capacity}</small>${a.swapNote?`<div class="swap-note">⇄ ${esc(a.swapNote)}</div>`:""}<div style="font-size:11px;margin-top:6px;color:var(--muted)">Next Due: ${fmtDate(a.due)} • QR otomatis tersedia</div>${schedBadge(a)}<div class="asset-actions"><button class="btn soft small" onclick="showQR('${a.id}')">▣ QR</button>${me&&me.role==="admin"?`<button class="btn soft small" onclick="editAsset('${a.id}')">✎ Edit</button>`+(!isSpareAsset(a)?`<button class="btn soft small" onclick="openSwap('${a.id}')">⇄ Ganti Spare</button>`:""):""}<button class="btn soft small" onclick="go('inspection');openScanModal('${a.id}')">☑ Scan & Inspeksi</button><button class="btn soft small" onclick="viewAssetHistory('${a.id}')">🕘 Riwayat</button></div></div>`).join("")||'<div class="muted">Tidak ada asset sesuai filter.</div>'
 }
 function openAssetModal(){if(!me||me.role!=="admin")return toast("Hanya ADMIN yang dapat menambah asset");
  editingAssetId=null;
@@ -2297,6 +2310,29 @@ async function saveAsset(){if(!me||me.role!=="admin")return toast("Hanya ADMIN y
  DB.assets.unshift({id,plant,area,type:aType.value,name:aName.value.trim()||aType.value,media:aMedia.value.trim()||"-",capacity:aCapacity.value.trim()||"-",location:aLocation.value.trim()||"-",due:aDue.value,status:aStatus.value,baseStatus:"",photo:newPhoto});
  saveDB();closeModal("assetModal");renderAll();toast("Asset tersimpan. QR Code dibuat otomatis.");showQR(id)
 }
+/* ===== VIEWER FOTO: tampil sebagai pop-up di dalam sistem (tanpa tab baru) ===== */
+let ivList=[],ivIdx=0;
+function ivEnsure(){let v=document.getElementById("imgViewer");if(v)return v;v=document.createElement("div");v.id="imgViewer";
+ v.innerHTML='<div class="iv-bar"><span class="iv-cap" id="ivCap"></span><button class="iv-btn" id="ivZoom" title="Perbesar / perkecil">🔍</button><button class="iv-btn" id="ivClose" title="Tutup">✕</button></div><div class="iv-stage" id="ivStage"><img id="ivImg" alt=""></div><button class="iv-btn iv-nav iv-prev" id="ivPrev">‹</button><button class="iv-btn iv-nav iv-next" id="ivNext">›</button>';
+ document.body.appendChild(v);
+ v.querySelector("#ivClose").onclick=ivClose;v.querySelector("#ivZoom").onclick=()=>v.classList.toggle("zoom");
+ v.querySelector("#ivImg").onclick=()=>v.classList.toggle("zoom");
+ v.querySelector("#ivPrev").onclick=()=>ivGo(-1);v.querySelector("#ivNext").onclick=()=>ivGo(1);
+ v.querySelector("#ivStage").onclick=e=>{if(e.target.id==="ivStage")ivClose()};
+ document.addEventListener("keydown",e=>{if(!v.classList.contains("open"))return;if(e.key==="Escape"){e.stopImmediatePropagation();ivClose()}else if(e.key==="ArrowLeft")ivGo(-1);else if(e.key==="ArrowRight")ivGo(1)},true);
+ let tx=null;v.addEventListener("touchstart",e=>{tx=e.touches.length===1&&!v.classList.contains("zoom")?e.touches[0].clientX:null},{passive:true});
+ v.addEventListener("touchend",e=>{if(tx===null)return;const dx=e.changedTouches[0].clientX-tx;if(Math.abs(dx)>60)ivGo(dx<0?1:-1);tx=null},{passive:true});
+ return v}
+function ivShow(){const v=ivEnsure(),it=ivList[ivIdx];if(!it)return;v.classList.remove("zoom");v.querySelector("#ivImg").src=it.src;
+ v.querySelector("#ivCap").textContent=(it.cap||"Foto")+(ivList.length>1?"  ("+(ivIdx+1)+"/"+ivList.length+")":"");
+ v.querySelector("#ivPrev").style.display=v.querySelector("#ivNext").style.display=ivList.length>1?"":"none";v.querySelector("#ivStage").scrollTo(0,0)}
+function ivGo(d){if(ivList.length<2)return;ivIdx=(ivIdx+d+ivList.length)%ivList.length;ivShow()}
+function ivClose(){const v=document.getElementById("imgViewer");if(v){v.classList.remove("open");v.querySelector("#ivImg").removeAttribute("src")}}
+function viewImg(el){
+ const root=el.closest(".modalbox")||el.closest("table")||el.closest("#assetCards")||el.parentElement||document;
+ const all=[...root.querySelectorAll('img[onclick*="viewImg"]')];if(!all.includes(el))all.push(el);
+ ivList=all.map(i=>({src:i.currentSrc||i.src,cap:i.alt||i.title||""}));ivIdx=Math.max(0,all.indexOf(el));
+ const v=ivEnsure();ivShow();v.classList.add("open")}
 const QR_AN="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 function qrAlnum(str){return{mode:2,getLength:()=>str.length,write(b){for(let i=0;i<str.length;i+=2){if(i+1<str.length)b.put(QR_AN.indexOf(str[i])*45+QR_AN.indexOf(str[i+1]),11);else b.put(QR_AN.indexOf(str[i]),6)}}}}
 function drawQR(text,canvas){const qr=new QRCodeCore(0,QRErrorCorrectLevel.M);const mm=String(text).match(/^[0-9A-Z $%*+\-.\/:]{12,}/);if(mm){qr.dataList.push(qrAlnum(mm[0]));qr.dataCache=null;if(text.length>mm[0].length)qr.addData(text.slice(mm[0].length))}else qr.addData(text);qr.make();const count=qr.getModuleCount(),quiet=4,size=8,total=(count+quiet*2)*size;canvas.width=canvas.height=total;const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,total,total);ctx.fillStyle="#000";for(let r=0;r<count;r++)for(let c=0;c<count;c++)if(qr.isDark(r,c))ctx.fillRect((c+quiet)*size,(r+quiet)*size,size,size)}
@@ -2507,7 +2543,7 @@ async function saveInspection(){
  if(!selected||verifiedAssetId!==selected.id)return inspProblem("Scan QR asset terlebih dahulu. Sesi scan hilang, tutup checklist lalu scan QR lagi.");const cfgI=cfgFor(selected.type).items;let items=cfgI.map(x=>x.t);{const miss=items.findIndex((it,i)=>!(it in answers)||(cfgI[i].photo&&!evidencePhotos[i]));if(miss>=0){const noAns=!(items[miss] in answers),noPh=cfgI[miss].photo&&!evidencePhotos[miss];return inspProblem(`Belum lengkap: item ${miss+1} "${items[miss]}" — ${noAns&&noPh?"belum dipilih OK/NG/N/A dan belum ada foto bukti":noAns?"belum dipilih OK/NG/N/A":"belum ada foto bukti"}.`,miss)}}inspMsg.classList.add("hidden");
  let fail=Object.values(answers).includes("NG"),photo=await imageToSmallData(inspPhoto),id=Date.now(),perItemEvidence={};items.forEach((item,i)=>perItemEvidence[item]=evidencePhotos[i]);DB.inspections.unshift({id,asset:selected.id,plant:selected.plant,date:localISO(),frequency:frequency.value,result:fail?"FAIL":"PASS",answers:{...answers},evidence:perItemEvidence,remark:inspRemark.value,photo,inspector:me.name,approval:"PENDING",approvedBy:null,qrVerified:true});if(fail){markBad(selected,"NG");let ng=Object.entries(answers).filter(x=>x[1]==="NG").map(x=>x[0]);createFinding(selected.id,"Item NG: "+ng.join(", "),"High","HSE / Maintenance",isoOffset(3),photo)}saveDB();toast(`Inspeksi ${fail?"FAIL":"PASS"} tersimpan & menunggu approval`);verifiedAssetId=null;selected=null;answers={};evidencePhotos={};checklistArea.innerHTML="Checklist akan tampil setelah scan QR.";inspectionFooter.classList.add("hidden");renderAll()
 }
-function renderApproval(){let rows=scopedInspections().filter(i=>i.approval==="PENDING");approvalTable.innerHTML=rows.map(i=>`<tr class="pend-row"><td>${i.id}</td><td><b>${i.asset}</b></td><td>${plantName(i.plant)}</td><td>${fmtDate(i.date)}${pendAge(i)}</td><td>${i.inspector}</td><td>${tag(i.result)}</td><td>${i.evidence?Object.keys(i.evidence).length:0} foto</td><td>${i.photo?`<img class="photo" src="${i.photo}" onclick="window.open(this.src,'_blank')">`:"-"}</td><td><button class="btn primary small" onclick="openInspectionReview(${i.id})">🔍 Periksa Hasil</button></td></tr>`).join("")||'<tr><td colspan="9" class="muted">Tidak ada inspeksi pending.</td></tr>'}
+function renderApproval(){let rows=scopedInspections().filter(i=>i.approval==="PENDING");approvalTable.innerHTML=rows.map(i=>`<tr class="pend-row"><td>${i.id}</td><td><b>${i.asset}</b></td><td>${plantName(i.plant)}</td><td>${fmtDate(i.date)}${pendAge(i)}</td><td>${i.inspector}</td><td>${tag(i.result)}</td><td>${i.evidence?Object.keys(i.evidence).length:0} foto</td><td>${i.photo?`<img class="photo" src="${i.photo}" onclick="viewImg(this)">`:"-"}</td><td><button class="btn primary small" onclick="openInspectionReview(${i.id})">🔍 Periksa Hasil</button></td></tr>`).join("")||'<tr><td colspan="9" class="muted">Tidak ada inspeksi pending.</td></tr>'}
 
 let reviewingId=null;
 function openInspectionReview(id){
@@ -2516,14 +2552,14 @@ function openInspectionReview(id){
  const ans=i.answers||{},ev=i.evidence||{},items=Object.keys(ans),cnt={OK:0,NG:0,"N/A":0};
  items.forEach(k=>{const v=ans[k]==="NA"?"N/A":ans[k];if(cnt[v]!=null)cnt[v]++});
  const f=(l,v)=>`<div><small>${l}</small>${v}</div>`;
- const rows=items.map((k,n)=>{const v=ans[k],p=ev[k];const sx=(cfgFor(a.type).items.find(z=>z.t===k)||{}).std;return `<div class="rv-row${v==="NG"?" ng":""}"><div><b>${n+1}. ${esc(k)}</b>${sx?`<div class="muted" style="font-size:11.5px;margin-top:2px">Standar: ${esc(sx)}</div>`:""}</div><div><span class="tag ${v==="OK"?"ok":v==="NG"?"bad":"info"}">${esc(v)}</span></div><div class="rv-p">${p?`<img class="photo" src="${esc(p)}" alt="Bukti ${n+1}" onclick="window.open(this.src,'_blank')">`:'<span class="muted" style="font-size:11px">tanpa foto</span>'}</div></div>`}).join("")||'<div class="muted">Tidak ada detail checklist pada inspeksi ini.</div>';
+ const rows=items.map((k,n)=>{const v=ans[k],p=ev[k];const sx=(cfgFor(a.type).items.find(z=>z.t===k)||{}).std;return `<div class="rv-row${v==="NG"?" ng":""}"><div><b>${n+1}. ${esc(k)}</b>${sx?`<div class="muted" style="font-size:11.5px;margin-top:2px">Standar: ${esc(sx)}</div>`:""}</div><div><span class="tag ${v==="OK"?"ok":v==="NG"?"bad":"info"}">${esc(v)}</span></div><div class="rv-p">${p?`<img class="photo" src="${esc(p)}" alt="Bukti ${n+1}" onclick="viewImg(this)">`:'<span class="muted" style="font-size:11px">tanpa foto</span>'}</div></div>`}).join("")||'<div class="muted">Tidak ada detail checklist pada inspeksi ini.</div>';
  reviewBody.innerHTML=
   `<div class="rv-info">${f("Asset",`<b>${esc(i.asset)}</b>`)}${f("Jenis / Nama",esc((a.type||"-")+" • "+(a.name||"-")))}${f("Plant / Area",esc(plantName(i.plant)+" • "+(a.area||"-")))}${f("Lokasi",esc(a.location||"-"))}${f("Tanggal Inspeksi",esc(fmtDate(i.date)))}${f("Frekuensi",esc(i.frequency||"-"))}${f("Inspector",esc(i.inspector||"-"))}${f("Verifikasi QR",i.qrVerified?"✔ Terverifikasi":"✖ Tidak ada")}</div>`+
   `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>Hasil:</b> ${tag(i.result)} <span class="muted">Status approval: ${esc(i.approval)}</span></div>`+
   `<div class="rv-sum"><span class="tag ok">OK: ${cnt.OK}</span><span class="tag ${cnt.NG?"bad":"info"}">NG: ${cnt.NG}</span><span class="tag info">N/A: ${cnt["N/A"]}</span></div>`+
   (cnt.NG?`<div class="notice danger">Ada <b>${cnt.NG} item NG</b>. Temuan (finding) sudah dibuat otomatis saat inspeksi disimpan.</div>`:"")+
   `<div class="rv-h">Checklist & Bukti Foto</div><div>${rows}</div>`+
-  `<div class="rv-h">Foto Umum</div>${i.photo?`<img class="photo-preview" style="display:block;cursor:zoom-in" src="${esc(i.photo)}" alt="Foto umum" onclick="window.open(this.src,'_blank')">`:'<div class="muted">Tidak ada foto umum.</div>'}`+
+  `<div class="rv-h">Foto Umum</div>${i.photo?`<img class="photo-preview" style="display:block;cursor:zoom-in" src="${esc(i.photo)}" alt="Foto umum" onclick="viewImg(this)">`:'<div class="muted">Tidak ada foto umum.</div>'}`+
   `<div class="rv-h">Catatan Inspector</div><div>${i.remark?esc(i.remark):'<span class="muted">-</span>'}</div>`+
   `<div class="rv-h">Approval</div>`+(i.approval==="PENDING"
     ?(me.role==="admin"?`<div class="rv-dec"><label style="font-size:12px;font-weight:700">Catatan approval <span class="muted" style="font-weight:400">(wajib bila Reject, opsional bila Approve)</span></label><textarea id="reviewNote" maxlength="500" placeholder="Contoh: Foto tekanan gauge kurang jelas, mohon ulangi."></textarea></div>`:`<div class="notice warning">Menunggu keputusan admin. Halaman ini hanya untuk dilihat.</div>`)
@@ -2545,7 +2581,7 @@ function createFinding(asset,desc,severity,pic,target,photo){DB.findings.unshift
 function populateFindingAssets(){fAsset.innerHTML=scopedAssets().map(a=>`<option value="${a.id}">${a.id} • ${a.location}</option>`).join("")}
 function openFindingModal(){if(!me||me.role!=="admin")return toast("Hanya ADMIN yang dapat menambah finding manual");populateFindingAssets();fDesc.value=fPic.value=fTarget.value="";fPhoto.value="";findingModal.classList.add("open")}
 async function saveFinding(){if(!me||me.role!=="admin")return toast("Hanya ADMIN yang dapat menambah finding manual");let a=DB.assets.find(x=>x.id===fAsset.value);if(!a)return toast("Pilih asset");if(!fDesc.value.trim())return toast("Deskripsi wajib diisi");let photo=await imageToSmallData(fPhoto);createFinding(a.id,fDesc.value.trim(),fSeverity.value,fPic.value.trim()||"-",fTarget.value,photo);markBad(a,"NG");saveDB();closeModal("findingModal");renderAll();toast("Finding berhasil dibuat")}
-function renderFindings(){findingTable.innerHTML=scopedFindings().map(f=>{let a=DB.assets.find(x=>x.id===f.asset);return `<tr><td><b>${f.id}</b></td><td>${f.asset}</td><td>${a?plantName(a.plant):"-"}</td><td class="wrap">${f.desc}${f.correctiveAction?`<div style="margin-top:6px;font-size:11px;color:var(--muted)"><b>Action:</b> ${f.correctiveAction}</div>`:""}${f.status==="CLOSED"&&f.closePhoto?`<div style="margin-top:5px"><img class="photo" src="${f.closePhoto}" onclick="window.open(this.src,'_blank')"></div>`:""}</td><td>${tag(f.severity)}</td><td>${f.pic||"-"}</td><td>${fmtDate(f.target)}</td><td>${tag(f.status)}</td><td>${f.photo?`<img class="photo" src="${f.photo}" onclick="window.open(this.src,'_blank')">`:"-"}</td><td>${me&&me.role==="admin"&&f.status!=="CLOSED"?`<button class="btn soft small" onclick="openFindingUpdate('${f.id}')">Update</button>`:"-"}</td></tr>`}).join("")||'<tr><td colspan="10" class="muted">Tidak ada finding.</td></tr>'}
+function renderFindings(){findingTable.innerHTML=scopedFindings().map(f=>{let a=DB.assets.find(x=>x.id===f.asset);return `<tr><td><b>${f.id}</b></td><td>${f.asset}</td><td>${a?plantName(a.plant):"-"}</td><td class="wrap">${f.desc}${f.correctiveAction?`<div style="margin-top:6px;font-size:11px;color:var(--muted)"><b>Action:</b> ${f.correctiveAction}</div>`:""}${f.status==="CLOSED"&&f.closePhoto?`<div style="margin-top:5px"><img class="photo" src="${f.closePhoto}" onclick="viewImg(this)"></div>`:""}</td><td>${tag(f.severity)}</td><td>${f.pic||"-"}</td><td>${fmtDate(f.target)}</td><td>${tag(f.status)}</td><td>${f.photo?`<img class="photo" src="${f.photo}" onclick="viewImg(this)">`:"-"}</td><td>${me&&me.role==="admin"&&f.status!=="CLOSED"?`<button class="btn soft small" onclick="openFindingUpdate('${f.id}')">Update</button>`:"-"}</td></tr>`}).join("")||'<tr><td colspan="10" class="muted">Tidak ada finding.</td></tr>'}
 function openFindingUpdate(id){if(!me||me.role!=="admin")return toast("Hanya ADMIN yang dapat update finding");let f=DB.findings.find(x=>x.id===id);if(!f)return;let a=DB.assets.find(x=>x.id===f.asset);if(a&&!allowedPlant(a.plant))return toast("Finding di luar plant user");editingFindingId=id;fuId.value=f.id;fuAsset.value=f.asset;fuStatus.value=f.status==="OPEN"?"IN PROGRESS":f.status;fuPic.value=f.pic||"";fuAction.value=f.correctiveAction||"";fuVerify.value=f.verificationNote||"";fuCloseDate.value=f.closedDate||new Date().toISOString().slice(0,10);fuPhoto.value="";fuPhotoPreview.src=f.closePhoto||"";fuPhotoPreview.style.display=f.closePhoto?"block":"none";toggleCloseRequirements();findingUpdateModal.classList.add("open")}
 function toggleCloseRequirements(){let closing=fuStatus.value==="CLOSED";fuPhotoReq.style.display=closing?"inline":"none"}
 fuPhoto.addEventListener("change",async()=>{let data=await imageToSmallData(fuPhoto,800);if(data){fuPhotoPreview.src=data;fuPhotoPreview.style.display="block"}})
@@ -3070,7 +3106,7 @@ function renderHistory(){
 function openFindingHistory(id){
  const f=DB.findings.find(x=>String(x.id)===String(id));if(!f)return toast("Data finding tidak ditemukan");
  const a=DB.assets.find(x=>x.id===f.asset)||{};
- const ph=(u)=>u?`<img class="photo-preview" style="display:block;cursor:zoom-in;max-width:260px" src="${esc(u)}" onclick="window.open(this.src,'_blank')">`:'<span class="muted">-</span>';
+ const ph=(u)=>u?`<img class="photo-preview" style="display:block;cursor:zoom-in;max-width:260px" src="${esc(u)}" onclick="viewImg(this)">`:'<span class="muted">-</span>';
  const kv=(l,v)=>`<b>${l}</b><div>${v}</div>`;
  histDetailTitle.textContent="Detail Finding "+f.id;
  histDetailBody.innerHTML=`<div class="kv">${kv("Asset",esc(f.asset)+" • "+esc((a.type||"-")+" • "+(a.location||"-")))}${kv("Plant",esc(plantName(a.plant)))}${kv("Temuan",esc(f.desc))}${kv("Severity",tag(f.severity))}${kv("Status",tag(f.status))}${kv("PIC",esc(f.pic||"-"))}${kv("Dibuat",fmtDT(f.created))}${kv("Target selesai",fmtDate(f.target))}${kv("Corrective action",f.correctiveAction?esc(f.correctiveAction):"-")}${kv("Catatan verifikasi",f.verificationNote?esc(f.verificationNote):"-")}${kv("Ditutup",f.status==="CLOSED"?fmtDate(f.closedDate)+" oleh "+esc(f.closedBy||"-"):"-")}${kv("Foto temuan",ph(f.photo))}${kv("Foto penutupan",ph(f.closePhoto))}</div>`;
@@ -3120,7 +3156,7 @@ const STD_RULES=[
  [/lengkap|daftar isi/,"Isi sesuai daftar dan lengkap."]];
 function suggestStd(t){const k=(t||"").toLowerCase();const r=STD_RULES.find(x=>x[0].test(k));return r?r[1]:""}
 function stdHtml(x){return x&&x.std?`<div class="std-line"><b>Standar:</b> ${esc(x.std)}</div>`:""}
-function illusHtml(type,media,open){const k=illusKey(type,media,tplFor(type));if(!k)return "";const u=ILLUS[k];return `<details class="illus-box" ${open?"open":""}><summary>Referensi: bagian-bagian ${esc(u.label)}</summary><img src="${u.src}" alt="Ilustrasi ${esc(u.label)}" onclick="window.open(this.src,'_blank')"></details>`}
+function illusHtml(type,media,open){const k=illusKey(type,media,tplFor(type));if(!k)return "";const u=ILLUS[k];return `<details class="illus-box" ${open?"open":""}><summary>Referensi: bagian-bagian ${esc(u.label)}</summary><img src="${u.src}" alt="Ilustrasi ${esc(u.label)}" onclick="viewImg(this)"></details>`}
 function tplFor(type){const t=(DB.templates||[]).find(x=>x.type===type);return t&&t.items&&t.items.length?t:null}
 function cfgFor(type){
  const t=tplFor(type);
