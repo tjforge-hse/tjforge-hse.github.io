@@ -80,6 +80,41 @@ body.gated{overflow:hidden}
 #user-pill{cursor:pointer}
 .scs-conflict{position:fixed;inset:0;z-index:250;background:rgba(12,29,45,.6);display:grid;place-items:center;padding:20px}.scs-conflict>div{background:#fff;border-radius:18px;padding:26px;max-width:420px;display:grid;gap:10px}.scs-conflict p{margin:0;color:#4a6478;font-size:13px}
 .toast-root{pointer-events:none}
+
+/* ===== Pratinjau dokumen ===== */
+body.pv-open{overflow:hidden}
+.pv-overlay{position:fixed;inset:0;z-index:10050;display:flex;flex-direction:column;background:#1d2733;animation:pvIn .16s ease-out}
+@keyframes pvIn{from{opacity:0}to{opacity:1}}
+.pv-bar{display:flex;align-items:center;gap:14px;padding:10px 14px 10px 18px;background:#13253a;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25);flex-wrap:wrap}
+.pv-title{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pv-title b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-title small{font-size:12px;color:#aebccc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pv-tools button{height:34px;min-width:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;font:600 15px/1 inherit;cursor:pointer}
+.pv-tools button.pv-txt{font-size:13px}
+.pv-tools button:hover{background:rgba(255,255,255,.18)}
+.pv-tools .pv-x{background:#e8731a;border-color:#e8731a;margin-left:4px}
+.pv-tools .pv-x:hover{background:#cf6311}
+.pv-page,.pv-zoom{font-size:13px;color:#dfe7ef;min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+.pv-page{min-width:92px}
+.pv-sep{width:1px;height:22px;background:rgba(255,255,255,.2);margin:0 4px}
+.pv-body{flex:1;overflow:auto;padding:14px;outline:none;-webkit-overflow-scrolling:touch}
+.pv-pg{position:relative;margin:0 auto 14px;background:#fff;box-shadow:0 3px 14px rgba(0,0,0,.35)}
+.pv-pg canvas{display:block;width:100%;height:100%}
+.pv-num{position:absolute;right:-30px;bottom:2px;font-size:11px;color:#8fa1b3}
+.pv-msg{color:#dfe7ef;text-align:center;margin-top:18vh;font-size:15px}
+.pv-img{display:flex;justify-content:center}.pv-img img{max-width:100%;height:auto;background:#fff;box-shadow:0 3px 14px rgba(0,0,0,.35)}
+.pv-frame{width:100%;height:100%;border:0;background:#fff}
+.pv-cta{display:flex;align-items:center;gap:14px;padding:14px 16px;margin:0 0 16px;border:1px solid #f3c79f;background:#fff7ef;border-radius:12px}
+.pv-cta.muted{border-color:#dbe1e8;background:#f6f8fa}
+.pv-cta-ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:#e8731a;color:#fff;flex:none}
+.pv-cta.muted .pv-cta-ic{background:#8fa1b3}
+.pv-cta-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pv-cta-tx small{color:#5b6b7c;overflow-wrap:anywhere}
+.pv-cta-act{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.pv-inline{margin-right:6px}
+.mini-btn.pv-mini{padding:6px 8px;margin-right:4px}
+@media (max-width:720px){.pv-num{display:none}.pv-body{padding:8px}.pv-cta{flex-wrap:wrap}.pv-tools .pv-txt[data-pv=fit]{display:none}}
 </style>
 </head>
 <body class="gated">
@@ -532,6 +567,273 @@ step=function(id){
  else if(n)n.innerHTML+=`<br>Jenis "${safe(d.creation42.type)}" tidak ada di matriks STANDARD-3 SMK3; isi jabatan sesuai dokumen asli.`;
 };
 updateOperator();
+
+/* ===================== PRATINJAU DOKUMEN DI DALAM APLIKASI =====================
+   - Pembaca PDF (pdf.js, di-host di ./vendor) dengan zoom, nomor halaman, lompat ke halaman.
+   - Master Excel/Word dibaca melalui "PDF pratinjau" (previewkey/previewname pada record dokumen).
+   - Urutan sumber baca: PDF final terkendali > master PDF > PDF pratinjau > gambar.
+   - Tidak membuat link Drive publik: file tetap diambil lewat API SCS setelah login. */
+const PV_BASE = new URL('vendor/', location.href).href;
+let pvLib = null;
+function pvLoadLib() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!pvLib) pvLib = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = PV_BASE + 'pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PV_BASE + 'pdf.worker.min.js'; res(window.pdfjsLib) };
+    s.onerror = () => { pvLib = null; rej(new Error('pdf.js tidak dapat dimuat')) };
+    document.head.appendChild(s);
+  });
+  return pvLib;
+}
+const pvIsPdf = n => /\.pdf$/i.test(n || '');
+const pvIsImg = n => /\.(png|jpe?g)$/i.test(n || '');
+function pvTarget(d) {
+  if (!d) return null;
+  const l = d.legal || {};
+  if (l.finalKey && pvIsPdf(l.finalName || 'x.pdf')) return { key: l.finalKey, name: l.finalName || 'PDF final.pdf', note: 'PDF final terkendali' };
+  if (d.filekey && pvIsPdf(d.filename)) return { key: d.filekey, name: d.filename, note: d.kind === 'reg' ? 'Lampiran regulasi' : 'Master PDF' };
+  if (d.previewkey) return { key: d.previewkey, name: d.previewname || 'pratinjau.pdf', note: 'PDF pratinjau dari master ' + (/\.docx?$/i.test(d.filename || '') ? 'Word' : /\.xlsx?$/i.test(d.filename || '') ? 'Excel' : 'file') };
+  if (d.filekey && pvIsImg(d.filename)) return { key: d.filekey, name: d.filename, note: 'Gambar' };
+  return null;
+}
+function pvNeedsPreview(d) { return d && d.kind === 'internal' && d.filekey && !pvIsPdf(d.filename) && !pvIsImg(d.filename); }
+
+/* ---------- jendela pembaca ---------- */
+async function scsView(key, name, opt = {}) {
+  const ov = document.createElement('div');
+  ov.className = 'pv-overlay'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Pratinjau dokumen');
+  ov.innerHTML = `<div class="pv-bar"><div class="pv-title"><b>${safe(opt.title || name)}</b><small>${safe(opt.note ? opt.note + ' · ' + name : name)}</small></div>
+    <div class="pv-tools"><span class="pv-page" data-pv-page>—</span><span class="pv-sep"></span>
+    <button type="button" data-pv="out" title="Perkecil">−</button><span class="pv-zoom" data-pv-zoom>100%</span><button type="button" data-pv="in" title="Perbesar">+</button>
+    <button type="button" data-pv="fit" class="pv-txt" title="Sesuaikan lebar layar">Lebar layar</button>
+    ${opt.dlKey ? `<button type="button" data-pv="dl" class="pv-txt" title="Unduh ${safe(opt.dlName || '')}">Unduh${opt.dlName && !pvIsPdf(opt.dlName) ? ' master' : ''}</button>` : ''}
+    <button type="button" data-pv="close" class="pv-x" title="Tutup (Esc)">✕</button></div></div>
+    <div class="pv-body" tabindex="0"><div class="pv-msg">Mengambil dokumen…</div></div>`;
+  document.body.appendChild(ov); document.body.classList.add('pv-open');
+  const body = ov.querySelector('.pv-body'), pageEl = ov.querySelector('[data-pv-page]'), zoomEl = ov.querySelector('[data-pv-zoom]');
+  const st = { zoom: 1, pdf: null, sizes: [], els: [], obs: null, url: null, closed: false, tasks: new Set() };
+  const close = () => {
+    if (st.closed) return; st.closed = true;
+    st.obs && st.obs.disconnect(); st.tasks.forEach(t => { try { t.cancel() } catch (e) {} });
+    st.pdf && st.pdf.destroy(); st.url && URL.revokeObjectURL(st.url);
+    document.removeEventListener('keydown', onKey, true); ov.remove();
+    if (!document.querySelector('.pv-overlay')) document.body.classList.remove('pv-open');
+  };
+  const onKey = e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close() }
+    else if ((e.key === '+' || e.key === '=') && st.pdf) { e.preventDefault(); setZoom(st.zoom * 1.2) }
+    else if (e.key === '-' && st.pdf) { e.preventDefault(); setZoom(st.zoom / 1.2) }
+  };
+  document.addEventListener('keydown', onKey, true);
+  ov.addEventListener('click', e => {
+    const b = e.target.closest('[data-pv]'); if (!b) return;
+    const a = b.dataset.pv;
+    if (a === 'close') close();
+    else if (a === 'in') setZoom(st.zoom * 1.2);
+    else if (a === 'out') setZoom(st.zoom / 1.2);
+    else if (a === 'fit') setZoom(1);
+    else if (a === 'dl') downloadBlob(opt.dlKey, opt.dlName || name);
+  });
+  const file = await getFile(key);
+  if (st.closed) return;
+  if (!file) { body.innerHTML = '<div class="pv-msg">File tidak dapat diambil.</div>'; return }
+  if (pvIsImg(name) || /^image\//.test(file.type)) {
+    st.url = URL.createObjectURL(file);
+    body.innerHTML = `<div class="pv-img"><img alt="${safe(name)}" src="${st.url}"></div>`;
+    pageEl.textContent = 'Gambar'; ov.querySelectorAll('[data-pv=in],[data-pv=out],[data-pv=fit],[data-pv-zoom]').forEach(x => x.remove());
+    return;
+  }
+  let lib;
+  try { lib = await pvLoadLib() } catch (e) {
+    st.url = URL.createObjectURL(new Blob([file], { type: 'application/pdf' }));
+    body.innerHTML = `<iframe class="pv-frame" title="${safe(name)}" src="${st.url}${opt.page ? '#page=' + opt.page : ''}"></iframe>`;
+    pageEl.textContent = ''; return;
+  }
+  try {
+    st.pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  } catch (e) { body.innerHTML = '<div class="pv-msg">File ini tidak dapat dibaca sebagai PDF.</div>'; return }
+  if (st.closed) { st.pdf.destroy(); return }
+  for (let i = 1; i <= st.pdf.numPages; i++) {
+    const p = await st.pdf.getPage(i), v = p.getViewport({ scale: 1 }); st.sizes.push([v.width, v.height]);
+  }
+  const maxW = Math.max(...st.sizes.map(s => s[0]));
+  const fitScale = () => Math.max(0.2, (body.clientWidth - 28) / maxW);
+  function layout(keepRatio) {
+    const ratio = keepRatio ? body.scrollTop / Math.max(1, body.scrollHeight) : 0;
+    st.obs && st.obs.disconnect(); st.tasks.forEach(t => { try { t.cancel() } catch (e) {} }); st.tasks.clear();
+    body.innerHTML = ''; st.els = [];
+    const sc = fitScale() * st.zoom;
+    st.sizes.forEach(([w, h], i) => {
+      const d = document.createElement('div'); d.className = 'pv-pg'; d.dataset.n = i + 1;
+      d.style.width = Math.floor(w * sc) + 'px'; d.style.height = Math.floor(h * sc) + 'px';
+      d.innerHTML = `<span class="pv-num">${i + 1}</span>`; body.appendChild(d); st.els.push(d);
+    });
+    st.obs = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) renderPage(en.target, sc) }), { root: body, rootMargin: '800px 0px' });
+    st.els.forEach(el => st.obs.observe(el));
+    zoomEl.textContent = Math.round(st.zoom * 100) + '%';
+    if (keepRatio) body.scrollTop = ratio * body.scrollHeight;
+    updatePage();
+  }
+  async function renderPage(el, sc) {
+    if (el.dataset.done === String(sc)) return; el.dataset.done = String(sc);
+    const n = +el.dataset.n, p = await st.pdf.getPage(n);
+    if (st.closed || !el.isConnected) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), vp = p.getViewport({ scale: sc * dpr });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    const t = p.render({ canvasContext: c.getContext('2d'), viewport: vp }); st.tasks.add(t);
+    try { await t.promise } catch (e) { return } finally { st.tasks.delete(t) }
+    if (!el.isConnected) return;
+    el.querySelector('canvas')?.remove(); el.prepend(c);
+  }
+  function updatePage() {
+    if (!st.els.length) return;
+    const y = body.scrollTop + body.clientHeight * 0.35;
+    let n = 1; for (const el of st.els) { if (el.offsetTop <= y) n = +el.dataset.n; else break }
+    pageEl.textContent = `Hal. ${n} / ${st.els.length}`;
+  }
+  function setZoom(z) { st.zoom = Math.min(4, Math.max(0.4, z)); layout(true) }
+  body.addEventListener('scroll', () => requestAnimationFrame(updatePage), { passive: true });
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => !st.closed && layout(true), 200) });
+  layout(false);
+  const go = Math.min(st.els.length, Math.max(1, parseInt(opt.page, 10) || 1));
+  if (go > 1) { body.scrollTop = st.els[go - 1].offsetTop - 8; updatePage() }
+  body.focus({ preventScroll: true });
+}
+function scsViewDoc(id, page) {
+  const d = getDoc(id); const t = pvTarget(d);
+  if (!t) return toast(pvNeedsPreview(d) ? 'PDF pratinjau belum tersedia untuk dokumen ini.' : 'Belum ada file yang bisa dibaca.', true);
+  const dl = t.key === d.previewkey ? { dlKey: d.filekey, dlName: d.filename } : { dlKey: t.key, dlName: t.name };
+  scsView(t.key, t.name, Object.assign({ title: `${d.code} · ${d.title}`, note: t.note, page }, dl));
+}
+
+/* ---------- unggah PDF pratinjau ---------- */
+function pvCheckFile(f) {
+  if (!f) return 'Pilih file PDF.';
+  if (!pvIsPdf(f.name) && f.type !== 'application/pdf') return 'PDF pratinjau harus berformat PDF.';
+  if (f.size > 15 * 1024 * 1024) return 'PDF pratinjau maksimal 15 MB.';
+  return '';
+}
+async function pvAttach(id, f, quiet) {
+  const err = pvCheckFile(f); if (err) { toast(err, true); return false }
+  const key = id + '_preview_' + newId();
+  try { await putFile(key, f) } catch (e) { toast('PDF pratinjau gagal diunggah.', true); return false }
+  const d = getDoc(id); if (!d) return false;
+  d.previewkey = key; d.previewname = f.name; d.changed = dateISO();
+  (d.history = d.history || []).push({ date: dateISO(), revision: d.revision, action: 'PDF pratinjau diunggah: ' + f.name, by: localOperator() });
+  persist(); if (!quiet) toast('PDF pratinjau tersimpan. Dokumen bisa dibaca langsung di aplikasi.');
+  return true;
+}
+function pvPick(id) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.pdf,application/pdf';
+  inp.onchange = async () => { if (inp.files[0] && await pvAttach(id, inp.files[0])) viewDoc(id) };
+  inp.click();
+}
+
+/* ---------- detail dokumen: kartu "Baca dokumen" ---------- */
+const pvOrigViewDoc = viewDoc;
+viewDoc = function (id) {
+  pvOrigViewDoc(id);
+  try {
+    const d = getDoc(id), body = document.querySelector('#modal-panel .modal-body'); if (!d || !body) return;
+    const t = pvTarget(d), admin = isAdmin(), card = document.createElement('div'); card.className = 'pv-cta';
+    if (t) {
+      card.innerHTML = `<div class="pv-cta-ic">${I('eye', 20)}</div><div class="pv-cta-tx"><b>Baca dokumen di aplikasi</b><small>${safe(t.note)}${d.revision ? ' · Rev.' + safe(d.revision) : ''}</small></div>
+        <div class="pv-cta-act">${admin && pvNeedsPreview(d) ? `<button type="button" class="button outline sm" data-pvup="${safe(id)}">Ganti PDF pratinjau</button>` : ''}<button type="button" class="button orange" data-pvdoc="${safe(id)}">${I('eye', 15)} Lihat Dokumen</button></div>`;
+    } else if (pvNeedsPreview(d)) {
+      card.classList.add('muted');
+      card.innerHTML = `<div class="pv-cta-ic">${I('file', 20)}</div><div class="pv-cta-tx"><b>Pratinjau belum tersedia</b><small>${safe(d.filename)} hanya bisa diunduh. Unggah versi PDF-nya agar bisa dibaca langsung.</small></div>
+        <div class="pv-cta-act">${admin ? `<button type="button" class="button orange sm" data-pvup="${safe(id)}">${I('upload', 14)} Unggah PDF pratinjau</button>` : ''}</div>`;
+    } else return;
+    body.prepend(card);
+  } catch (e) { console.warn('pratinjau', e) }
+};
+
+/* ---------- tombol "Lihat" di samping setiap lampiran PDF ---------- */
+function pvDecorate(root) {
+  root.querySelectorAll('button[data-v2="file"]:not([data-pvx])').forEach(b => {
+    b.dataset.pvx = '1';
+    const key = b.dataset.id, name = b.dataset.name || '';
+    let tk = null, tn = name;
+    if (pvIsPdf(name) || pvIsImg(name)) tk = key;
+    else { const d = DB.docs.find(x => x.filekey === key && x.previewkey); if (d) { tk = d.previewkey; tn = d.previewname || 'pratinjau.pdf' } }
+    if (!tk) return;
+    const v = document.createElement('button'); v.type = 'button'; v.className = 'button soft sm pv-inline';
+    v.dataset.pvkey = tk; v.dataset.pvname = tn; v.dataset.pvdl = key; v.dataset.pvdlname = name;
+    v.innerHTML = I('eye', 14) + ' Lihat'; b.before(v);
+  });
+  root.querySelectorAll('button.mini-btn[data-view]:not([data-pvx])').forEach(b => {
+    b.dataset.pvx = '1';
+    const d = getDoc(b.dataset.view); if (!pvTarget(d)) return;
+    const v = document.createElement('button'); v.type = 'button'; v.className = 'mini-btn pv-mini'; v.title = 'Lihat dokumen';
+    v.dataset.pvdoc = d.id; v.innerHTML = I('eye', 14); b.before(v);
+  });
+}
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) pvDecorate(n.parentElement || n) })
+  .observe(document.body, { childList: true, subtree: true });
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-pvdoc],[data-pvkey],[data-pvup],[data-lc="pdf"],[data-view]');
+  if (!el) return;
+  if (el.dataset.pvdoc) { e.preventDefault(); e.stopPropagation(); return scsViewDoc(el.dataset.pvdoc) }
+  if (el.dataset.pvkey) { e.preventDefault(); e.stopPropagation(); return scsView(el.dataset.pvkey, el.dataset.pvname, { dlKey: el.dataset.pvdl, dlName: el.dataset.pvdlname }) }
+  if (el.dataset.pvup) { e.preventDefault(); e.stopPropagation(); return pvPick(el.dataset.pvup) }
+  if (el.dataset.lc === 'pdf') {        // Regulation Explorer: buka PDF lampiran pada halaman pasal
+    const a = DB.articles.find(x => x.id === el.dataset.id), d = a && getDoc(a.regId);
+    if (d && pvTarget(d)) { e.preventDefault(); e.stopPropagation(); return scsViewDoc(d.id, a.page) }
+    return;
+  }
+  if (el.dataset.view && el.textContent.trim() === 'Lampiran PDF') {
+    const d = getDoc(el.dataset.view); if (d && pvTarget(d)) { e.preventDefault(); e.stopPropagation(); return scsViewDoc(d.id) }
+  }
+}, true);
+
+/* ---------- form dokumen: kolom "PDF pratinjau" ---------- */
+let pvForm = null;   // { docId, kind }
+function pvInjectField(docId) {
+  const f = document.getElementById('v2-form'), att = f && f.querySelector('input[name="attachment"]');
+  if (!att || f.querySelector('[name="pvfile"]')) return;
+  const d = docId ? getDoc(docId) : null;
+  const w = document.createElement('div'); w.className = 'field wide';
+  w.innerHTML = `<label>PDF pratinjau (opsional · agar bisa dibaca langsung di aplikasi)</label><input name="pvfile" type="file" accept=".pdf,application/pdf">
+    <small class="hint">Jika master berupa Excel/Word, lampirkan juga hasil "Save as PDF"-nya. ${d && d.previewname ? 'Saat ini: ' + safe(d.previewname) + '. ' : ''}Jika master diganti tanpa PDF baru, pratinjau lama dilepas agar tidak membaca versi lama.</small>`;
+  att.closest('.field, div').after(w);
+}
+const pvOrigEditDoc = editDoc;
+editDoc = function (id = null, kind = 'internal', revising = false) {
+  const r = pvOrigEditDoc.apply(this, arguments);
+  const d = id ? getDoc(id) : null;
+  if ((d ? d.kind : kind) !== 'reg') { pvForm = { docId: id }; pvInjectField(id) } else pvForm = null;
+  return r;
+};
+if (typeof creationForm42 === 'function') {
+  const pvOrigCreate = creationForm42;
+  creationForm42 = function (id) {
+    const r = pvOrigCreate.apply(this, arguments);
+    pvForm = { docId: id || null }; pvInjectField(id || null);
+    return r;
+  };
+}
+document.addEventListener('submit', e => {
+  const f = e.target; if (!f || f.id !== 'v2-form' || !pvForm) return;
+  const pv = f.querySelector('[name="pvfile"]'); if (!pv) return;
+  const file = pv.files[0] || null, att = f.querySelector('[name="attachment"]'), master = att && att.files[0];
+  if (file) { const err = pvCheckFile(file); if (err) { e.preventDefault(); e.stopImmediatePropagation(); return toast(err, true) } }
+  const ctx = { docId: pvForm.docId, file, before: new Set(DB.docs.map(x => x.id)), fk: pvForm.docId ? (getDoc(pvForm.docId) || {}).filekey : null, t0: Date.now() };
+  const wait = () => {
+    if (Date.now() - ctx.t0 > 120000) return;
+    if (document.getElementById('modal-layer').classList.contains('open') && document.getElementById('v2-form') === f) return setTimeout(wait, 400);
+    const fresh = DB.docs.find(x => !ctx.before.has(x.id));
+    const d = fresh || (ctx.docId && getDoc(ctx.docId)); if (!d) return;
+    if (ctx.file) return void pvAttach(d.id, ctx.file);
+    const masterChanged = fresh ? true : d.filekey !== ctx.fk;
+    if (masterChanged && d.previewkey && !pvIsPdf(d.filename)) {
+      d.previewkey = ''; d.previewname = '';
+      (d.history = d.history || []).push({ date: dateISO(), revision: d.revision, action: 'PDF pratinjau lama dilepas karena master file berubah', by: localOperator() });
+      persist(); toast('Master berubah: unggah PDF pratinjau baru agar dokumen bisa dibaca di aplikasi.', true);
+    }
+  };
+  if (file || master || !ctx.docId) setTimeout(wait, 400);
+}, true);
 
 
 init();
