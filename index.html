@@ -462,18 +462,19 @@ tr.pend-row td:first-child{box-shadow:inset 4px 0 0 #f5a524}
 .pend-age{display:block;font-size:11px;font-weight:800;color:#b45309}
 .pend-age.late{color:#d92d20}
 /* ===== VIEWER FOTO (POP-UP DALAM SISTEM) ===== */
-#imgViewer{display:none;position:fixed;inset:0;z-index:150;background:rgba(8,18,30,.97);flex-direction:column}
+#imgViewer{display:none;position:fixed;inset:0;z-index:150;background:rgba(8,18,30,.97);flex-direction:column;user-select:none;-webkit-user-select:none}
 #imgViewer.open{display:flex}
-#imgViewer .iv-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#fff;font-weight:800;flex:0 0 auto}
+#imgViewer .iv-bar{display:flex;align-items:center;gap:8px;padding:10px 12px;color:#fff;font-weight:800;flex:0 0 auto}
 #imgViewer .iv-cap{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
-#imgViewer .iv-btn{background:#ffffff22;color:#fff;border:0;border-radius:10px;min-width:42px;height:42px;font-size:20px;font-weight:900;cursor:pointer}
-#imgViewer .iv-stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:6px 10px 16px;-webkit-overflow-scrolling:touch}
-#imgViewer img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;cursor:zoom-in}
-#imgViewer.zoom .iv-stage{align-items:flex-start;justify-content:flex-start}
-#imgViewer.zoom img{max-width:none;max-height:none;cursor:zoom-out}
-#imgViewer .iv-nav{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:64px;font-size:28px}
+#imgViewer .iv-pct{min-width:48px;text-align:center;font-size:13px;opacity:.85}
+#imgViewer .iv-btn{background:#ffffff22;color:#fff;border:0;border-radius:10px;min-width:42px;height:42px;font-size:20px;font-weight:900;cursor:pointer;padding:0 8px}
+#imgViewer .iv-stage{flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;position:relative}
+#imgViewer .iv-stage.drag{cursor:grabbing}
+#imgViewer img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;transform-origin:0 0;will-change:transform;pointer-events:none;-webkit-user-drag:none}
+#imgViewer .iv-nav{position:absolute;top:50%;margin-top:-32px;width:46px;height:64px;font-size:28px;z-index:2}
 #imgViewer .iv-prev{left:8px}#imgViewer .iv-next{right:8px}
-@media(max-width:640px){#imgViewer .iv-nav{width:38px;height:52px;font-size:24px;opacity:.85}}
+#imgViewer .iv-hint{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#ffffffaa;font-size:12px;pointer-events:none}
+@media(max-width:640px){#imgViewer .iv-nav{width:38px;height:52px;margin-top:-26px;font-size:24px;opacity:.85}}
 </style>
 </head>
 <body>
@@ -2310,24 +2311,48 @@ async function saveAsset(){if(!me||me.role!=="admin")return toast("Hanya ADMIN y
  DB.assets.unshift({id,plant,area,type:aType.value,name:aName.value.trim()||aType.value,media:aMedia.value.trim()||"-",capacity:aCapacity.value.trim()||"-",location:aLocation.value.trim()||"-",due:aDue.value,status:aStatus.value,baseStatus:"",photo:newPhoto});
  saveDB();closeModal("assetModal");renderAll();toast("Asset tersimpan. QR Code dibuat otomatis.");showQR(id)
 }
-/* ===== VIEWER FOTO: tampil sebagai pop-up di dalam sistem (tanpa tab baru) ===== */
-let ivList=[],ivIdx=0;
-function ivEnsure(){let v=document.getElementById("imgViewer");if(v)return v;v=document.createElement("div");v.id="imgViewer";
- v.innerHTML='<div class="iv-bar"><span class="iv-cap" id="ivCap"></span><button class="iv-btn" id="ivZoom" title="Perbesar / perkecil">🔍</button><button class="iv-btn" id="ivClose" title="Tutup">✕</button></div><div class="iv-stage" id="ivStage"><img id="ivImg" alt=""></div><button class="iv-btn iv-nav iv-prev" id="ivPrev">‹</button><button class="iv-btn iv-nav iv-next" id="ivNext">›</button>';
+/* ===== VIEWER FOTO: tampil sebagai pop-up di dalam sistem (tanpa tab baru), zoom +/- , cubit, roda mouse, geser ===== */
+let ivList=[],ivIdx=0,ivS=1,ivX=0,ivY=0;const IV_MIN=1,IV_MAX=6,ivPtr=new Map();let ivPinch=null,ivDrag=null,ivSwipe=null,ivLastTap=0;
+function ivEl(i){return document.getElementById(i)}
+function ivApply(){const im=ivEl("ivImg");if(!im)return;ivClamp();im.style.transform=`translate(${ivX}px,${ivY}px) scale(${ivS})`;ivEl("ivPct").textContent=Math.round(ivS*100)+"%";ivEl("ivStage").style.cursor=ivS>1?"grab":"default"}
+function ivClamp(){const st=ivEl("ivStage"),im=ivEl("ivImg");if(!st||!im)return;if(ivS<=1){ivX=ivY=0;return}
+ const sw=st.clientWidth,sh=st.clientHeight,iw=im.offsetWidth*ivS,ih=im.offsetHeight*ivS;
+ // gambar hanya boleh digeser selama masih menutupi area tampil
+ const ox=im.offsetLeft,oy=im.offsetTop,lx=sw-(ox+iw),ly=sh-(oy+ih),hx=-ox,hy=-oy;
+ ivX=iw<=sw?(sw-iw)/2-ox:Math.min(hx,Math.max(lx,ivX));ivY=ih<=sh?(sh-ih)/2-oy:Math.min(hy,Math.max(ly,ivY))}
+function ivZoomAt(f,cx,cy){const st=ivEl("ivStage"),im=ivEl("ivImg"),r=st.getBoundingClientRect();const px=cx-r.left,py=cy-r.top;
+ const ns=Math.min(IV_MAX,Math.max(IV_MIN,ivS*f)),k=ns/ivS;const ox=im.offsetLeft,oy=im.offsetTop;
+ ivX=px-ox-(px-ox-ivX)*k;ivY=py-oy-(py-oy-ivY)*k;ivS=ns;ivApply()}
+function ivZoomBtn(f){const r=ivEl("ivStage").getBoundingClientRect();ivZoomAt(f,r.left+r.width/2,r.top+r.height/2)}
+function ivReset(){ivS=1;ivX=ivY=0;ivApply()}
+function ivEnsure(){let v=ivEl("imgViewer");if(v)return v;v=document.createElement("div");v.id="imgViewer";
+ v.innerHTML='<div class="iv-bar"><span class="iv-cap" id="ivCap"></span><button class="iv-btn" id="ivOut" title="Perkecil">−</button><span class="iv-pct" id="ivPct">100%</span><button class="iv-btn" id="ivIn" title="Perbesar">+</button><button class="iv-btn" id="ivFit" title="Ukuran pas layar" style="font-size:14px">Pas</button><button class="iv-btn" id="ivClose" title="Tutup">✕</button></div><div class="iv-stage" id="ivStage"><img id="ivImg" alt="" draggable="false"></div><button class="iv-btn iv-nav iv-prev" id="ivPrev">‹</button><button class="iv-btn iv-nav iv-next" id="ivNext">›</button><div class="iv-hint">Cubit / scroll untuk zoom • geser untuk menggeser • ketuk 2× untuk perbesar</div>';
  document.body.appendChild(v);
- v.querySelector("#ivClose").onclick=ivClose;v.querySelector("#ivZoom").onclick=()=>v.classList.toggle("zoom");
- v.querySelector("#ivImg").onclick=()=>v.classList.toggle("zoom");
- v.querySelector("#ivPrev").onclick=()=>ivGo(-1);v.querySelector("#ivNext").onclick=()=>ivGo(1);
- v.querySelector("#ivStage").onclick=e=>{if(e.target.id==="ivStage")ivClose()};
- document.addEventListener("keydown",e=>{if(!v.classList.contains("open"))return;if(e.key==="Escape"){e.stopImmediatePropagation();ivClose()}else if(e.key==="ArrowLeft")ivGo(-1);else if(e.key==="ArrowRight")ivGo(1)},true);
- let tx=null;v.addEventListener("touchstart",e=>{tx=e.touches.length===1&&!v.classList.contains("zoom")?e.touches[0].clientX:null},{passive:true});
- v.addEventListener("touchend",e=>{if(tx===null)return;const dx=e.changedTouches[0].clientX-tx;if(Math.abs(dx)>60)ivGo(dx<0?1:-1);tx=null},{passive:true});
+ ivEl("ivClose").onclick=ivClose;ivEl("ivIn").onclick=()=>ivZoomBtn(1.5);ivEl("ivOut").onclick=()=>ivZoomBtn(1/1.5);ivEl("ivFit").onclick=ivReset;
+ ivEl("ivPrev").onclick=()=>ivGo(-1);ivEl("ivNext").onclick=()=>ivGo(1);
+ const st=ivEl("ivStage");
+ st.addEventListener("wheel",e=>{e.preventDefault();ivZoomAt(e.deltaY<0?1.2:1/1.2,e.clientX,e.clientY)},{passive:false});
+ st.addEventListener("pointerdown",e=>{st.setPointerCapture(e.pointerId);ivPtr.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ivPtr.size===2){const [a,b]=[...ivPtr.values()];ivPinch={d:Math.hypot(a.x-b.x,a.y-b.y),s:ivS};ivDrag=null;ivSwipe=null}
+  else if(ivPtr.size===1){ivDrag={x:e.clientX,y:e.clientY,ox:ivX,oy:ivY,moved:false};ivSwipe=ivS<=1.001?{x:e.clientX,y:e.clientY}:null;st.classList.add("drag")}});
+ st.addEventListener("pointermove",e=>{if(!ivPtr.has(e.pointerId))return;ivPtr.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ivPtr.size===2&&ivPinch){const [a,b]=[...ivPtr.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const ns=Math.min(IV_MAX,Math.max(IV_MIN,ivPinch.s*d/ivPinch.d));ivZoomAt(ns/ivS,(a.x+b.x)/2,(a.y+b.y)/2)}
+  else if(ivDrag&&ivPtr.size===1){const dx=e.clientX-ivDrag.x,dy=e.clientY-ivDrag.y;if(Math.abs(dx)+Math.abs(dy)>4)ivDrag.moved=true;if(ivS>1){ivX=ivDrag.ox+dx;ivY=ivDrag.oy+dy;ivApply()}}});
+ const up=e=>{if(!ivPtr.has(e.pointerId))return;ivPtr.delete(e.pointerId);st.classList.remove("drag");
+  if(ivPtr.size<2)ivPinch=null;
+  if(ivPtr.size===0&&ivDrag){const dx=e.clientX-ivDrag.x,dy=e.clientY-ivDrag.y;
+   if(ivSwipe&&Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5)ivGo(dx<0?1:-1);
+   else if(!ivDrag.moved){const now=Date.now();if(now-ivLastTap<320){ivLastTap=0;ivS>1.05?ivReset():ivZoomAt(2.5,e.clientX,e.clientY)}else{ivLastTap=now;const r=ivEl("ivImg").getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)setTimeout(()=>{if(ivLastTap&&Date.now()-ivLastTap>=300)ivClose()},330)}}
+   ivDrag=null;ivSwipe=null}};
+ st.addEventListener("pointerup",up);st.addEventListener("pointercancel",up);
+ document.addEventListener("keydown",e=>{if(!v.classList.contains("open"))return;if(e.key==="Escape"){e.stopImmediatePropagation();ivClose()}else if(e.key==="ArrowLeft")ivGo(-1);else if(e.key==="ArrowRight")ivGo(1);else if(e.key==="+"||e.key==="=")ivZoomBtn(1.5);else if(e.key==="-")ivZoomBtn(1/1.5);else if(e.key==="0")ivReset()},true);
+ window.addEventListener("resize",()=>{if(v.classList.contains("open"))ivApply()});
  return v}
-function ivShow(){const v=ivEnsure(),it=ivList[ivIdx];if(!it)return;v.classList.remove("zoom");v.querySelector("#ivImg").src=it.src;
- v.querySelector("#ivCap").textContent=(it.cap||"Foto")+(ivList.length>1?"  ("+(ivIdx+1)+"/"+ivList.length+")":"");
- v.querySelector("#ivPrev").style.display=v.querySelector("#ivNext").style.display=ivList.length>1?"":"none";v.querySelector("#ivStage").scrollTo(0,0)}
+function ivShow(){const v=ivEnsure(),it=ivList[ivIdx];if(!it)return;ivS=1;ivX=ivY=0;const im=ivEl("ivImg");im.style.transform="";im.src=it.src;
+ ivEl("ivCap").textContent=(it.cap||"Foto")+(ivList.length>1?"  ("+(ivIdx+1)+"/"+ivList.length+")":"");
+ ivEl("ivPrev").style.display=ivEl("ivNext").style.display=ivList.length>1?"":"none";ivEl("ivPct").textContent="100%"}
 function ivGo(d){if(ivList.length<2)return;ivIdx=(ivIdx+d+ivList.length)%ivList.length;ivShow()}
-function ivClose(){const v=document.getElementById("imgViewer");if(v){v.classList.remove("open");v.querySelector("#ivImg").removeAttribute("src")}}
+function ivClose(){const v=ivEl("imgViewer");if(v){v.classList.remove("open");ivEl("ivImg").removeAttribute("src");ivPtr.clear();ivLastTap=0}}
 function viewImg(el){
  const root=el.closest(".modalbox")||el.closest("table")||el.closest("#assetCards")||el.parentElement||document;
  const all=[...root.querySelectorAll('img[onclick*="viewImg"]')];if(!all.includes(el))all.push(el);
