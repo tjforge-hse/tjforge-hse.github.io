@@ -98,7 +98,13 @@ body.pv-open{overflow:hidden}
 .pv-page,.pv-zoom{font-size:13px;color:#dfe7ef;min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 .pv-page{min-width:92px}
 .pv-sep{width:1px;height:22px;background:rgba(255,255,255,.2);margin:0 4px}
-.pv-body{flex:1;overflow:auto;padding:14px;outline:none;-webkit-overflow-scrolling:touch}
+.pv-body{flex:1;overflow:auto;padding:14px;outline:none;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;position:relative}
+.pv-wrap{width:max-content;min-width:100%;will-change:transform}
+.pv-body.pv-wide .pv-wrap,.pv-wrap{cursor:grab}.pv-body.pv-grabbing,.pv-body.pv-grabbing .pv-wrap{cursor:grabbing;user-select:none}
+.pv-zsel{height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;font:600 13px/1 inherit;padding:0 6px;cursor:pointer;min-width:72px;font-variant-numeric:tabular-nums}
+.pv-zsel option{color:#13253a;background:#fff}
+.pv-hint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(19,37,58,.92);color:#fff;font-size:13px;padding:8px 14px;border-radius:20px;pointer-events:none;transition:opacity .6s;box-shadow:0 4px 14px rgba(0,0,0,.3);white-space:nowrap}
+.pv-hint.out{opacity:0}
 .pv-pg{position:relative;margin:0 auto 14px;background:#fff;box-shadow:0 3px 14px rgba(0,0,0,.35)}
 .pv-pg canvas{display:block;width:100%;height:100%}
 .pv-num{position:absolute;right:-30px;bottom:2px;font-size:11px;color:#8fa1b3}
@@ -604,14 +610,15 @@ async function scsView(key, name, opt = {}) {
   ov.className = 'pv-overlay'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Pratinjau dokumen');
   ov.innerHTML = `<div class="pv-bar"><div class="pv-title"><b>${safe(opt.title || name)}</b><small>${safe(opt.note ? opt.note + ' · ' + name : name)}</small></div>
     <div class="pv-tools"><span class="pv-page" data-pv-page>—</span><span class="pv-sep"></span>
-    <button type="button" data-pv="out" title="Perkecil">−</button><span class="pv-zoom" data-pv-zoom>100%</span><button type="button" data-pv="in" title="Perbesar">+</button>
+    <button type="button" data-pv="out" title="Perkecil (Ctrl −)">−</button><select class="pv-zsel" data-pv-zsel title="Zoom"><option value="cur" data-pv-zoom>100%</option><option value="fit">Lebar layar</option><option value="page">Satu halaman</option><option disabled>──────</option>${[50, 75, 100, 125, 150, 200, 300, 400].map(v => `<option value="${v}">${v}%</option>`).join('')}</select><button type="button" data-pv="in" title="Perbesar (Ctrl +)">+</button>
     <button type="button" data-pv="fit" class="pv-txt" title="Sesuaikan lebar layar">Lebar layar</button>
     ${opt.dlKey ? `<button type="button" data-pv="dl" class="pv-txt" title="Unduh ${safe(opt.dlName || '')}">Unduh${opt.dlName && !pvIsPdf(opt.dlName) ? ' master' : ''}</button>` : ''}
     <button type="button" data-pv="close" class="pv-x" title="Tutup (Esc)">✕</button></div></div>
-    <div class="pv-body" tabindex="0"><div class="pv-msg">Mengambil dokumen…</div></div>`;
+    <div class="pv-body" tabindex="0"><div class="pv-msg">Mengambil dokumen…</div></div>
+    <div class="pv-hint" hidden>Zoom: Ctrl + scroll · cubit dua jari · klik dua kali</div>`;
   document.body.appendChild(ov); document.body.classList.add('pv-open');
   const body = ov.querySelector('.pv-body'), pageEl = ov.querySelector('[data-pv-page]'), zoomEl = ov.querySelector('[data-pv-zoom]');
-  const st = { zoom: 1, pdf: null, sizes: [], els: [], obs: null, url: null, closed: false, tasks: new Set() };
+  const st = { cur: 1, pv: null, pinch: null, drag: null, zoom: 1, pdf: null, sizes: [], els: [], obs: null, url: null, closed: false, tasks: new Set() };
   const close = () => {
     if (st.closed) return; st.closed = true;
     st.obs && st.obs.disconnect(); st.tasks.forEach(t => { try { t.cancel() } catch (e) {} });
@@ -621,16 +628,18 @@ async function scsView(key, name, opt = {}) {
   };
   const onKey = e => {
     if (e.key === 'Escape') { e.stopPropagation(); close() }
-    else if ((e.key === '+' || e.key === '=') && st.pdf) { e.preventDefault(); setZoom(st.zoom * 1.2) }
-    else if (e.key === '-' && st.pdf) { e.preventDefault(); setZoom(st.zoom / 1.2) }
+    else if (!st.pdf || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || '')) return;
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); e.stopPropagation(); zoomStep(1) }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); e.stopPropagation(); zoomStep(-1) }
+    else if (e.key === '0') { e.preventDefault(); e.stopPropagation(); setZoom(1) }
   };
   document.addEventListener('keydown', onKey, true);
   ov.addEventListener('click', e => {
     const b = e.target.closest('[data-pv]'); if (!b) return;
     const a = b.dataset.pv;
     if (a === 'close') close();
-    else if (a === 'in') setZoom(st.zoom * 1.2);
-    else if (a === 'out') setZoom(st.zoom / 1.2);
+    else if (a === 'in') zoomStep(1);
+    else if (a === 'out') zoomStep(-1);
     else if (a === 'fit') setZoom(1);
     else if (a === 'dl') downloadBlob(opt.dlKey, opt.dlName || name);
   });
@@ -640,7 +649,7 @@ async function scsView(key, name, opt = {}) {
   if (pvIsImg(name) || /^image\//.test(file.type)) {
     st.url = URL.createObjectURL(file);
     body.innerHTML = `<div class="pv-img"><img alt="${safe(name)}" src="${st.url}"></div>`;
-    pageEl.textContent = 'Gambar'; ov.querySelectorAll('[data-pv=in],[data-pv=out],[data-pv=fit],[data-pv-zoom]').forEach(x => x.remove());
+    pageEl.textContent = 'Gambar'; ov.querySelectorAll('[data-pv=in],[data-pv=out],[data-pv=fit],[data-pv-zsel]').forEach(x => x.remove());
     return;
   }
   let lib;
@@ -657,28 +666,51 @@ async function scsView(key, name, opt = {}) {
     const p = await st.pdf.getPage(i), v = p.getViewport({ scale: 1 }); st.sizes.push([v.width, v.height]);
   }
   const maxW = Math.max(...st.sizes.map(s => s[0]));
-  const fitScale = () => Math.max(0.2, (body.clientWidth - 28) / maxW);
-  function layout(keepRatio) {
-    const ratio = keepRatio ? body.scrollTop / Math.max(1, body.scrollHeight) : 0;
+  const PT = 96 / 72, MAXPX = 16e6;
+  const fitScale = () => Math.max(0.1, (body.clientWidth - 28) / maxW);
+  const clampZ = z => { const f = fitScale(); return Math.min(5 * PT / f, Math.max(0.25 * PT / f, z)) };
+  body.innerHTML = '<div class="pv-wrap"></div>';
+  const wrap = body.firstChild;
+  // titik acuan: halaman + posisi relatif di halaman yang berada di koordinat (cx, cy) area baca
+  function anchorAt(cx, cy) {
+    const r = body.getBoundingClientRect(), x = r.left + cx, y = r.top + cy;
+    let pick = st.els[0];
+    for (const el of st.els) { const b = el.getBoundingClientRect(); pick = el; if (y <= b.bottom + 7) break }
+    if (!pick) return null;
+    const b = pick.getBoundingClientRect();
+    return { n: +pick.dataset.n, fx: (x - b.left) / b.width, fy: (y - b.top) / b.height, cx, cy };
+  }
+  const center = () => anchorAt(body.clientWidth / 2, body.clientHeight / 2);
+  function restore(a) {
+    if (!a) return; const el = st.els[a.n - 1]; if (!el) return;
+    const r = body.getBoundingClientRect(), b = el.getBoundingClientRect();
+    body.scrollLeft += (b.left + a.fx * b.width) - (r.left + a.cx);
+    body.scrollTop += (b.top + a.fy * b.height) - (r.top + a.cy);
+  }
+  function layout(anchor) {
     st.obs && st.obs.disconnect(); st.tasks.forEach(t => { try { t.cancel() } catch (e) {} }); st.tasks.clear();
-    body.innerHTML = ''; st.els = [];
+    wrap.innerHTML = ''; wrap.style.transform = ''; st.els = [];
     const sc = fitScale() * st.zoom;
     st.sizes.forEach(([w, h], i) => {
       const d = document.createElement('div'); d.className = 'pv-pg'; d.dataset.n = i + 1;
       d.style.width = Math.floor(w * sc) + 'px'; d.style.height = Math.floor(h * sc) + 'px';
-      d.innerHTML = `<span class="pv-num">${i + 1}</span>`; body.appendChild(d); st.els.push(d);
+      d.innerHTML = `<span class="pv-num">${i + 1}</span>`; wrap.appendChild(d); st.els.push(d);
     });
-    st.obs = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) renderPage(en.target, sc) }), { root: body, rootMargin: '800px 0px' });
+    st.obs = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) renderPage(en.target, sc) }), { root: body, rootMargin: '800px 400px' });
     st.els.forEach(el => st.obs.observe(el));
-    zoomEl.textContent = Math.round(st.zoom * 100) + '%';
-    if (keepRatio) body.scrollTop = ratio * body.scrollHeight;
+    zoomEl.textContent = Math.round(sc / PT * 100) + '%';
+    body.classList.toggle('pv-wide', wrap.scrollWidth > body.clientWidth + 2);
+    restore(anchor);
     updatePage();
   }
   async function renderPage(el, sc) {
     if (el.dataset.done === String(sc)) return; el.dataset.done = String(sc);
     const n = +el.dataset.n, p = await st.pdf.getPage(n);
     if (st.closed || !el.isConnected) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), vp = p.getViewport({ scale: sc * dpr });
+    const [w, h] = st.sizes[n - 1];
+    let rs = sc * Math.min(window.devicePixelRatio || 1, 2);
+    if (w * h * rs * rs > MAXPX) rs = Math.sqrt(MAXPX / (w * h));
+    const vp = p.getViewport({ scale: rs });
     const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
     const t = p.render({ canvasContext: c.getContext('2d'), viewport: vp }); st.tasks.add(t);
     try { await t.promise } catch (e) { return } finally { st.tasks.delete(t) }
@@ -687,16 +719,93 @@ async function scsView(key, name, opt = {}) {
   }
   function updatePage() {
     if (!st.els.length) return;
-    const y = body.scrollTop + body.clientHeight * 0.35;
-    let n = 1; for (const el of st.els) { if (el.offsetTop <= y) n = +el.dataset.n; else break }
-    pageEl.textContent = `Hal. ${n} / ${st.els.length}`;
+    const y = body.getBoundingClientRect().top + body.clientHeight * 0.35;
+    let n = 1; for (const el of st.els) { if (el.getBoundingClientRect().top <= y) n = +el.dataset.n; else break }
+    st.cur = n; pageEl.textContent = `Hal. ${n} / ${st.els.length}`;
   }
-  function setZoom(z) { st.zoom = Math.min(4, Math.max(0.4, z)); layout(true) }
+  function setZoom(z, anchor) {
+    z = clampZ(z); const a = anchor || center();
+    if (Math.abs(z - st.zoom) < 1e-4 && !anchor) return;
+    st.zoom = z; layout(a);
+  }
+  const LADDER = [25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
+  function zoomStep(dir, anchor) {
+    const pct = fitScale() * st.zoom / PT * 100;
+    const next = dir > 0 ? LADDER.find(v => v > pct + 0.5) : [...LADDER].reverse().find(v => v < pct - 0.5);
+    if (next) setZoom(next / 100 * PT / fitScale(), anchor);
+  }
+  function fitPage() {
+    const [w, h] = st.sizes[st.cur - 1] || st.sizes[0];
+    const sc = Math.min((body.clientWidth - 28) / w, (body.clientHeight - 28) / h);
+    st.zoom = clampZ(sc / fitScale()); layout({ n: st.cur, fx: 0.5, fy: 0, cx: body.clientWidth / 2, cy: 14 });
+  }
+  ov.querySelector('[data-pv-zsel]').addEventListener('change', e => {
+    const v = e.target.value; e.target.value = 'cur';
+    if (v === 'fit') setZoom(1); else if (v === 'page') fitPage();
+    else if (+v) setZoom(+v / 100 * PT / fitScale());
+    body.focus({ preventScroll: true });
+  });
+  // pratinjau zoom instan (CSS) selama gestur, lalu render ulang tajam saat gestur selesai
+  function previewStart(x, y) {
+    const wr = wrap.getBoundingClientRect();
+    st.pv = { s: 1, x, y }; wrap.style.transformOrigin = `${x - wr.left}px ${y - wr.top}px`;
+  }
+  function previewSet(s) {
+    st.pv.s = clampZ(st.zoom * s) / st.zoom; wrap.style.transform = `scale(${st.pv.s})`;
+    zoomEl.textContent = Math.round(fitScale() * st.zoom * st.pv.s / PT * 100) + '%';
+  }
+  function previewCommit() {
+    if (!st.pv) return; const p = st.pv; st.pv = null;
+    const r = body.getBoundingClientRect(), a = anchorAt(p.x - r.left, p.y - r.top);
+    wrap.style.transform = ''; setZoom(st.zoom * p.s, a);
+  }
+  body.addEventListener('wheel', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    if (!st.pv) previewStart(e.clientX, e.clientY);
+    previewSet(st.pv.s * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)));
+    clearTimeout(st.wt); st.wt = setTimeout(previewCommit, 180);
+  }, { passive: false });
+  const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  body.addEventListener('touchstart', e => {
+    if (e.touches.length !== 2) return;
+    const [a, b] = e.touches; st.pinch = { d: dist(a, b) || 1 };
+    previewStart((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+  }, { passive: true });
+  body.addEventListener('touchmove', e => {
+    if (!st.pinch || e.touches.length !== 2) return;
+    e.preventDefault(); previewSet(dist(e.touches[0], e.touches[1]) / st.pinch.d);
+  }, { passive: false });
+  const pinchEnd = e => { if (st.pinch && e.touches.length < 2) { st.pinch = null; previewCommit() } };
+  body.addEventListener('touchend', pinchEnd); body.addEventListener('touchcancel', pinchEnd);
+  body.addEventListener('dblclick', e => {
+    if (!e.target.closest('.pv-pg')) return;
+    const r = body.getBoundingClientRect(), a = anchorAt(e.clientX - r.left, e.clientY - r.top);
+    const pct = fitScale() * st.zoom / PT * 100, fitPct = fitScale() / PT * 100;
+    setZoom(pct > fitPct * 1.3 ? 1 : Math.max(2, 200 / fitPct), a);
+    window.getSelection()?.removeAllRanges();
+  });
+  // geser dokumen dengan mouse (tangan) saat diperbesar
+  body.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !e.target.closest('.pv-wrap')) return;
+    st.drag = { x: e.clientX, y: e.clientY, l: body.scrollLeft, t: body.scrollTop, id: e.pointerId, moved: false };
+  });
+  body.addEventListener('pointermove', e => {
+    const d = st.drag; if (!d || e.pointerId !== d.id) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 4) return;
+    if (!d.moved) { d.moved = true; body.classList.add('pv-grabbing'); try { body.setPointerCapture(d.id) } catch (er) {} }
+    body.scrollLeft = d.l - dx; body.scrollTop = d.t - dy; e.preventDefault();
+  });
+  const dragEnd = () => { if (st.drag) { st.drag = null; body.classList.remove('pv-grabbing') } };
+  body.addEventListener('pointerup', dragEnd); body.addEventListener('pointercancel', dragEnd);
   body.addEventListener('scroll', () => requestAnimationFrame(updatePage), { passive: true });
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => !st.closed && layout(true), 200) });
-  layout(false);
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => !st.closed && layout(center()), 200) });
+  layout(null);
+  const hint = ov.querySelector('.pv-hint');
+  try { if (!localStorage.getItem('scsPvHint')) { if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Zoom: cubit dua jari · ketuk dua kali'; hint.hidden = false; localStorage.setItem('scsPvHint', '1'); setTimeout(() => hint.classList.add('out'), 4000); setTimeout(() => hint.remove(), 4700) } } catch (e) {}
   const go = Math.min(st.els.length, Math.max(1, parseInt(opt.page, 10) || 1));
-  if (go > 1) { body.scrollTop = st.els[go - 1].offsetTop - 8; updatePage() }
+  if (go > 1) { restore({ n: go, fx: 0.5, fy: 0, cx: body.clientWidth / 2, cy: 8 }); updatePage() }
   body.focus({ preventScroll: true });
 }
 function scsViewDoc(id, page) {
